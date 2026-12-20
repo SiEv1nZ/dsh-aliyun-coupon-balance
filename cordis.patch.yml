@@ -1,0 +1,5 @@
+# 把本插件挂到使用它的 profile。Host 入口注册 /api/aliyun-coupon-balance/*，
+# 客户端入口在「设置」中注册一个紧跟原生账户页的「阿里云余额」页。
+- insert:
+    - id: aliyun-coupon-balance
+      name: dsh-aliyun-coupon-balance
