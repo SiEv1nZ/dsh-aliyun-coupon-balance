@@ -79,15 +79,26 @@ const sessionQuery = {
     assert.equal(id, 'session-test')
     return {
       inheritedEventCount: 0,
-      events: [{
-        type: 'assistant/message',
-        time: Date.now() - 1000,
-        data: {
-          turn: 1, step: 0,
-          message: { source: { provider: 'ali', model: 'deepseek-v4.1-flash-1214' } },
-          usage: { inputTokens: 200000, outputTokens: 10000, cacheReadTokens: 800000, cacheWriteTokens: 0, totalTokens: 1010000 },
+      events: [
+        {
+          type: 'assistant/message',
+          time: Date.now() - 1000,
+          data: {
+            turn: 1, step: 0,
+            message: { source: { provider: 'ali', model: 'deepseek-v4.1-flash-1214' } },
+            usage: { inputTokens: 200000, outputTokens: 10000, cacheReadTokens: 800000, cacheWriteTokens: 0, totalTokens: 1010000 },
+          },
         },
-      }],
+        {
+          type: 'assistant/message',
+          time: Date.now() - 500,
+          data: {
+            turn: 2, step: 0,
+            message: { source: { provider: 'deepseek-account', model: 'deepseek-chat' } },
+            usage: { inputTokens: 500000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 500000 },
+          },
+        },
+      ],
     }
   },
 }
@@ -240,6 +251,14 @@ try {
   assert.equal(usage.json.models[0].priced, true)
   assert.equal(typeof usage.json.fee.amount, 'number')
   assert.equal(usage.json.fee.partial, false)
+  assert.equal(usage.json.thirdParty.cumulative.totalTokens, 1010000)
+  assert.equal(usage.json.today.totalTokens, 1010000)
+  assert.deepEqual(usage.json.today.models.map((m) => m.provider), ['ali'], 'official DeepSeek tokens are excluded from third-party totals')
+  assert.equal(usage.json.heatmap.totalTokens, 1510000, 'heatmap includes official + third-party daily activity')
+  assert.equal(usage.json.heatmap.totalCalls, 2)
+  assert.equal(usage.json.heatmap.activeDays, 1)
+  assert.equal(usage.json.heatmap.days.at(-1).date, usage.json.date)
+  assert.equal(usage.json.heatmap.days.at(-1).tokens, 1510000)
   assert.equal(readSessionCalls, 1)
   const usageCached = await call('GET', '/api/aliyun-coupon-balance/usage')
   assert.equal(usageCached.status, 200)
@@ -248,7 +267,7 @@ try {
   const usagePost = await call('POST', '/api/aliyun-coupon-balance/usage', {})
   assert.equal(usagePost.status, 405)
   console.log('[ok] host routes, credential store, cache, stale fallback, clear')
-  console.log('[ok] host usage route uses local sessions, priced estimate, independent cache')
+  console.log('[ok] host usage route separates all-provider heatmap from third-party totals, with independent cache')
 } finally {
   globalThis.fetch = realFetch
 }

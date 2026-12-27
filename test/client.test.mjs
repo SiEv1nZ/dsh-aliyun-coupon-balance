@@ -203,23 +203,115 @@ const makeHarness = await (async () => {
   }
 })()
 
-const usagePayload = {
-  ok: true,
-  date: '2026-12-20',
-  timezone: 'Asia/Shanghai',
+const heatActivity = {
+  '2026-12-14': { tokens: 2_000_000, calls: 5 },
+  '2026-12-16': { tokens: 5_000_000, calls: 10 },
+  '2026-12-18': { tokens: 12_000_000, calls: 20 },
+  '2026-12-20': { tokens: 30_000_000, calls: 30 },
+}
+const pad2 = (n) => String(n).padStart(2, '0')
+const makeHeatMonth = (monthKey, emittedDays, leadingBlanks, activity) => {
+  const days = Array.from({ length: emittedDays }, (_, i) => {
+    const day = i + 1
+    const date = `${monthKey}-${pad2(day)}`
+    return { date, day, weekday: (leadingBlanks + i) % 7, tokens: 0, calls: 0, level: 0, ...(activity[date] || {}) }
+  })
+  const values = days.filter((d) => d.tokens > 0).map((d) => d.tokens).sort((a, b) => a - b)
+  const quantile = (p) => values[Math.min(values.length - 1, Math.floor((values.length - 1) * p))]
+  const thresholds = values.length > 1 ? [quantile(0.25), quantile(0.5), quantile(0.75)] : [0, 0, 0]
+  for (const d of days) {
+    if (d.tokens > 0) d.level = d.tokens <= thresholds[0] ? 1 : d.tokens <= thresholds[1] ? 2 : d.tokens <= thresholds[2] ? 3 : 4
+  }
+  const lastDay = new Date(Date.UTC(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5, 7)), 0)).getUTCDate()
+  return {
+    month: monthKey,
+    startDate: `${monthKey}-01`,
+    endDate: `${monthKey}-${pad2(emittedDays)}`,
+    monthEndDate: `${monthKey}-${pad2(lastDay)}`,
+    timezone: 'Asia/Shanghai',
+    leadingBlanks,
+    weekCount: Math.ceil((leadingBlanks + emittedDays) / 7),
+    days,
+    thresholds,
+    maxTokens: values.length ? values[values.length - 1] : 0,
+    totalTokens: days.reduce((sum, d) => sum + d.tokens, 0),
+    totalCalls: days.reduce((sum, d) => sum + d.calls, 0),
+    activeDays: values.length,
+    scope: 'all-providers',
+  }
+}
+// The current fixture date is 2026-12-20. Past months are complete; December stops on the 20th.
+const heatMonths = [
+  makeHeatMonth('2026-09', 30, 1, { '2026-09-08': { tokens: 800_000, calls: 2 } }),
+  makeHeatMonth('2026-10', 31, 3, {}),
+  makeHeatMonth('2026-11', 30, 6, {
+    '2026-11-03': { tokens: 1_000_000, calls: 1 },
+    '2026-11-11': { tokens: 4_000_000, calls: 4 },
+  }),
+  makeHeatMonth('2026-12', 20, 1, heatActivity),
+]
+const currentHeat = heatMonths[heatMonths.length - 1]
+const todayUsage = {
   totalTokens: 1234567,
   inputTokens: 200000,
   outputTokens: 30000,
   cacheReadTokens: 1004567,
   cacheWriteTokens: 0,
+  calls: 1,
   models: [{
     key: 'ali/deepseek-v4.1-flash-1214', provider: 'ali', model: 'deepseek-v4.1-flash-1214',
     inputTokens: 200000, outputTokens: 30000, cacheReadTokens: 1004567, cacheWriteTokens: 0, totalTokens: 1234567,
-    priced: true, fee: 0.6789, currency: 'CNY',
+    calls: 1, priced: true, fee: 0.6789, currency: 'CNY',
   }],
+  fee: { currency: 'CNY', amount: 0.6789, estimated: true, listPriceOnly: true, partial: false, unpriced: [] },
+}
+const cumulativeUsage = {
+  firstDate: '2026-11-01',
+  lastDate: '2026-12-20',
+  activeDays: 12,
+  totalTokens: 9976543,
+  inputTokens: 3300000,
+  outputTokens: 476543,
+  cacheReadTokens: 6200000,
+  cacheWriteTokens: 0,
+  calls: 100,
+  models: [
+    {
+      key: 'ali/deepseek-v4.1-flash-1214', provider: 'ali', model: 'deepseek-v4.1-flash-1214',
+      inputTokens: 3200000, outputTokens: 476543, cacheReadTokens: 6200000, cacheWriteTokens: 0,
+      totalTokens: 9876543, calls: 88, priced: true, fee: 12.3456, currency: 'CNY',
+    },
+    {
+      key: 'qwen-token-plan-cn/qwen3.5-flash', provider: 'qwen-token-plan-cn', model: 'qwen3.5-flash',
+      inputTokens: 100000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+      totalTokens: 100000, calls: 12, priced: false, fee: null, currency: null,
+    },
+  ],
+  fee: {
+    currency: 'CNY', amount: 12.3456, estimated: true, listPriceOnly: true,
+    partial: true, unpriced: ['qwen-token-plan-cn/qwen3.5-flash'],
+  },
+}
+const usagePayload = {
+  ok: true,
+  date: '2026-12-20',
+  timezone: 'Asia/Shanghai',
+  ...todayUsage,
+  today: { date: '2026-12-20', timezone: 'Asia/Shanghai', ...todayUsage },
+  thirdParty: {
+    excludedOfficialProviders: ['deepseek-account'],
+    today: { date: '2026-12-20', timezone: 'Asia/Shanghai', ...todayUsage },
+    cumulative: cumulativeUsage,
+  },
+  cumulative: cumulativeUsage,
+  heatmap: {
+    ...currentHeat,
+    today: '2026-12-20',
+    currentMonth: '2026-12',
+    months: heatMonths,
+  },
   sessionsUnreadable: 0,
-  fee: { currency: 'CNY', amount: 0.6789, estimated: true, partial: false, unpriced: [] },
-  priceNote: '按百炼公开原价与忙/闲时估算，未扣券、免费额度或活动折扣，仅供参考，不是阿里云账单。',
+  priceNote: 'Token 仅累计第三方 API（不含 DeepSeek 官方 API）。按百炼公开原价与忙/闲时估算，仅供参考。',
 }
 const json = (body, status = 200) => ({ status, text: async () => JSON.stringify(body) })
 const isUsage = (url) => String(url).split('?')[0].endsWith('/usage')
@@ -238,7 +330,8 @@ const isUsage = (url) => String(url).split('?')[0].endsWith('/usage')
   assert.match(text, /配置只读 AccessKey/)
   assert.match(text, /验证并保存/)
   assert.match(text, /AliyunBSSReadOnlyAccess/)
-  assert.match(text, /今日 Token 用量/)
+  assert.match(text, /第三方 Token 用量/)
+  assert.match(text, /活跃度热力图/)
   assert.match(text, /1\.235M/)
   assert.match(text, /≈ ¥0\.6789/)
   const inputs = harness.findAll((n) => n.type === 'input')
@@ -272,7 +365,11 @@ const isUsage = (url) => String(url).split('?')[0].endsWith('/usage')
     partial: false,
     cached: false,
   }
-  const harness = makeHarness(async (url) => json(isUsage(url) ? usagePayload : payload))
+  const calls = []
+  const harness = makeHarness(async (url) => {
+    calls.push(url)
+    return json(isUsage(url) ? usagePayload : payload)
+  })
   harness.mount()
   await harness.settle()
   const text = harness.texts()
@@ -291,17 +388,120 @@ const isUsage = (url) => String(url).split('?')[0].endsWith('/usage')
   const progress = harness.findAll((n) => n.props && n.props.role === 'progressbar')
   assert.equal(progress.length, 1)
   assert.match(text, /更新于 /)
-  assert.match(text, /今日 Token 用量/)
-  assert.match(text, /2026-12-20 · 北京时间 · 本机会话/)
-  assert.match(text, /今日总量（含缓存读写）/)
-  assert.match(text, /估算费用（公开原价）/)
+  assert.match(text, /活跃度热力图/)
+  assert.match(text, /全部 API · 本机会话 · 北京时间/)
+  assert.match(text, /2026年12月/)
+  assert.match(text, /活跃 4 天/)
+  assert.match(text, /合计 49M tokens/)
+  assert.match(text, /65 次模型调用/)
+  assert.match(text, /包含 DeepSeek 官方与第三方 API/)
+  assert.match(text, /第三方 Token 用量/)
+  assert.match(text, /2026-12-20 · 北京时间 · 不含 DeepSeek 官方 API/)
+  assert.match(text, /累计 Token 总量（第三方）/)
+  assert.match(text, /今日 Token 用量（第三方）/)
+  assert.match(text, /累计估算费用（部分未收录）/)
+  assert.match(text, /今日估算费用（公开原价）/)
+  assert.match(text, /今日第三方模型明细/)
+  assert.match(text, /累计自 2026-11-01 起 · 12 天有第三方用量 · 2 个模型/)
+  assert.match(text, /≈ ¥12\.3456/)
   assert.match(text, /≈ ¥0\.6789/)
   assert.match(text, /deepseek-v4\.1-flash-1214/)
   assert.match(text, /未缓存输入 0\.2M/)
   assert.match(text, /缓存读取 1\.005M/)
   assert.match(text, /输出 0\.03M/)
-  assert.ok(text.indexOf('账户可用余额') < text.indexOf('今日 Token 用量'), 'usage card sits below the balance card')
-  console.log('[ok] configured page shows coupon and account balance')
+  assert.ok(text.indexOf('账户可用余额') < text.indexOf('活跃度热力图'), 'all-provider heatmap sits below the balance card')
+  assert.ok(text.indexOf('活跃度热力图') < text.indexOf('第三方 Token 用量'), 'third-party totals sit below the heatmap')
+  const dayNodes = () => harness.findAll((n) => n.type === 'div' && n.props && typeof n.props.className === 'string'
+    && n.props.className.startsWith('acb-monthDay') && typeof n.props.title === 'string')
+  const tileOf = (day) => day.props.children.find((child) => String(child.props.className).startsWith('acb-monthTile '))
+  const button = (label) => harness.findAll((n) => n.type === 'button' && n.props['aria-label'] === label)[0]
+  const resetButton = () => harness.findAll((n) => n.type === 'button' && n.props.children === '回到本月')[0]
+  const heatCells = dayNodes()
+  assert.equal(heatCells.length, 20, 'current month shows only days through the fixture today')
+  assert.equal(heatCells.filter((n) => !tileOf(n).props.className.endsWith('acb-heatL0')).length, 4)
+  const topDay = heatCells.find((n) => n.props.title === '2026-12-20 · 30M tokens · 30 次调用')
+  assert.ok(topDay, 'the all-provider daily total is shown in the cell tooltip')
+  assert.match(topDay.props.className, /acb-monthToday/)
+  assert.match(tileOf(topDay).props.className, /acb-heatL4$/)
+  assert.equal(topDay.props.children[0].props.children, '20')
+  const quietDay = heatCells.find((n) => n.props.title === '2026-12-19 · 无调用记录')
+  assert.ok(quietDay)
+  assert.match(tileOf(quietDay).props.className, /acb-heatL0$/)
+  assert.equal(button('上一个月').props.disabled, false)
+  assert.equal(button('下一个月').props.disabled, true, 'cannot navigate into the future')
+  assert.equal(resetButton(), undefined, 'already on the current month')
+  assert.deepEqual(calls.map((u) => String(u).split('?')[0]), [
+    '/api/aliyun-coupon-balance/balance', '/api/aliyun-coupon-balance/usage',
+  ])
+
+  // Previous month: full grid, its own totals and its own month-relative colors.
+  button('上一个月').props.onClick()
+  await harness.settle()
+  let switched = harness.texts()
+  assert.match(switched, /2026年11月/)
+  assert.match(switched, /活跃 2 天/)
+  assert.match(switched, /合计 5M tokens/)
+  assert.match(switched, /5 次模型调用/)
+  let days = dayNodes()
+  assert.equal(days.length, 30, 'a past month renders every day')
+  assert.equal(days[0].props.title, '2026-11-01 · 无调用记录')
+  assert.equal(days.filter((n) => !tileOf(n).props.className.endsWith('acb-heatL0')).length, 2)
+  const novTop = days.find((n) => n.props.title === '2026-11-11 · 4M tokens · 4 次调用')
+  assert.ok(novTop)
+  assert.doesNotMatch(novTop.props.className, /acb-monthToday/, 'today marker belongs only to the real today, not every viewed month')
+  assert.match(tileOf(novTop).props.className, /acb-heatL4$/)
+  const novFirst = days.find((n) => n.props.title === '2026-11-03 · 1M tokens · 1 次调用')
+  assert.match(tileOf(novFirst).props.className, /acb-heatL1$/)
+  assert.equal(button('上一个月').props.disabled, false)
+  assert.equal(button('下一个月').props.disabled, false)
+  assert.ok(resetButton())
+  assert.match(resetButton().props.className, /acb-heatReset/)
+
+  // An empty historical month still renders its calendar, with a clear empty summary.
+  button('上一个月').props.onClick()
+  await harness.settle()
+  switched = harness.texts()
+  assert.match(switched, /2026年10月/)
+  assert.match(switched, /这个月还没有已结算的模型调用/)
+  assert.doesNotMatch(switched, /合计 5M tokens/)
+  days = dayNodes()
+  assert.equal(days.length, 31)
+  assert.ok(days.every((n) => tileOf(n).props.className.endsWith('acb-heatL0')))
+  assert.equal(button('上一个月').props.disabled, false)
+  assert.ok(resetButton())
+
+  // Oldest recorded month is a real boundary.
+  button('上一个月').props.onClick()
+  await harness.settle()
+  switched = harness.texts()
+  assert.match(switched, /2026年9月/)
+  assert.match(switched, /活跃 1 天/)
+  assert.match(switched, /合计 0\.8M tokens/)
+  assert.match(switched, /2 次模型调用/)
+  days = dayNodes()
+  assert.equal(days.length, 30)
+  const sepDay = days.find((n) => n.props.title === '2026-09-08 · 0.8M tokens · 2 次调用')
+  assert.match(tileOf(sepDay).props.className, /acb-heatL4$/, 'a lone active day gets the strongest color')
+  assert.equal(button('上一个月').props.disabled, true, 'cannot navigate before the first recorded month')
+  assert.equal(button('下一个月').props.disabled, false)
+  assert.ok(resetButton())
+
+  // “Back to current month” and next both return to the live month.
+  resetButton().props.onClick()
+  await harness.settle()
+  assert.match(harness.texts(), /2026年12月/)
+  assert.match(harness.texts(), /合计 49M tokens/)
+  assert.equal(dayNodes().length, 20)
+  assert.equal(resetButton(), undefined)
+  assert.equal(button('下一个月').props.disabled, true)
+  button('上一个月').props.onClick()
+  await harness.settle()
+  button('下一个月').props.onClick()
+  await harness.settle()
+  assert.match(harness.texts(), /2026年12月/)
+  assert.equal(dayNodes().length, 20)
+  assert.equal(calls.length, 2, 'switching months is local and does not refetch')
+  console.log('[ok] configured page shows coupon, switchable monthly heatmap, and third-party totals')
 }
 
 // ---- Partial upstream failure --------------------------------------------
@@ -343,12 +543,13 @@ const isUsage = (url) => String(url).split('?')[0].endsWith('/usage')
   harness.mount()
   await harness.settle()
   const text = harness.texts()
-  assert.match(text, /估算费用（部分模型未收录）/)
+  assert.match(text, /今日估算费用（部分未收录）/)
   assert.match(text, /≈ ¥0\.1200/)
-  assert.match(text, /2M/)
+  assert.match(text, /2 M/)
   assert.match(text, /mystery-model/)
   assert.match(text, /0\.1M · 未收录价格/)
-  console.log('[ok] unpriced models are excluded from the estimate with a clear label')
+  assert.match(text, /今日第三方模型明细/)
+  console.log('[ok] unpriced third-party models are excluded from today’s estimate with a clear label')
 }
 
 // ---- Usage failure does not hide balance; retry recovers independently ----
@@ -418,7 +619,7 @@ const isUsage = (url) => String(url).split('?')[0].endsWith('/usage')
   const text = harness.texts()
   assert.match(text, /暂时读不到余额/)
   assert.match(text, /无法连接 DSH 后端/)
-  assert.match(text, /今日 Token 用量/)
+  assert.match(text, /第三方 Token 用量/)
   console.log('[ok] backend error state renders')
 }
 
